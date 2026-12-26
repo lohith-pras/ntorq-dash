@@ -86,7 +86,22 @@ summary{min-height:44px;font-weight:600;font-size:20px;cursor:pointer}
     <label>Missed calls<input id="missed" type="number" min="0" max="99" value="0" inputmode="numeric"></label>
     <label>Speed alert, km/h<input id="over" type="number" min="30" max="120" value="120" inputmode="numeric"></label>
   </div>
+  <label id="battLabel">Phone battery, %<input id="batt" type="number" min="0" max="100" value="100" inputmode="numeric"></label>
   <p class="hint">120 means the speed alert is off. Phone battery is filled in automatically where the browser allows it.</p>
+</section>
+
+<section id="nav">
+  <h2>Turn arrow test</h2>
+  <p class="hint">Test while parked. This shows a made-up turn, not real directions.</p>
+  <div class="row">
+    <label>Arrow<select id="turn"><option value="0">Left</option><option value="10">Right</option><option value="57">Straight</option><option value="2">Slight left</option><option value="12">Slight right</option><option value="19">U-turn</option><option value="22">Destination</option><option value="3">Right, older code</option><option value="7">Straight, older code</option><option value="41">U-turn, older code</option></select></label>
+    <label>Distance, metres<input id="dist" type="number" min="0" max="65534" value="200" inputmode="numeric"></label>
+  </div>
+  <label>Road or instruction<input id="road" maxlength="12" autocomplete="off" value="TEST ROAD"></label>
+  <div class="row" style="margin-top:12px">
+    <button id="navOn" class="main" disabled>Show arrow</button>
+    <button id="navOff" disabled>Clear arrow</button>
+  </div>
 </section>
 
 <section id="bright">
@@ -147,6 +162,11 @@ function statusFrame(d) {
 }
 const brightnessFrame = (level, d) => frame(0x5A, 0xF1,
   [level, 0, 0, 0, 0, 0, 0, d.getDate(), d.getMonth() + 1, d.getFullYear() % 100, 0, 0, 1]);
+/* Turn arrow: metres to turn, minutes left, metres left, arrow, text rows, active, 0, 0, stage (5 straight, 1 other turns). The 125 clears on zero distance and arrow. */
+let nav = null;        // {turn, dist, road} while an arrow is showing
+const navFrames = n => n
+  ? [frame(0x5A, 0x4E, [n.dist >> 8, n.dist & 255, 0, 1, 0, n.dist >> 8, n.dist & 255, n.turn, 1, 1, 0, 0, n.turn === 57 || n.turn === 7 ? 5 : 1]), textFrame(0x4F, n.road)]
+  : [frame(0x5A, 0x4E, [0, 0, 0, 0, 0, 0, 0, 0, 1, 1]), textFrame(0x4F, '')];
 /* Older scooters take plain text lines over classic Bluetooth instead */
 function classicStatus(d) {
   const s = settings(), pm = (d.getHours() >= 12) !== s.flip;
@@ -188,7 +208,7 @@ let busy = false;
 async function tick() {
   if (!link || busy) return;
   busy = true;
-  try { await send(link.kind === 'classic' ? classicStatus(now()) : [statusFrame(now())]); }
+  try { await send(link.kind === 'classic' ? classicStatus(now()) : [statusFrame(now()), ...(nav ? navFrames(nav) : [])]); }
   catch (e) { log('Send failed: ' + e.message); }
   busy = false;
 }
@@ -221,14 +241,14 @@ async function up(l, label) {
   try { wake = await navigator.wakeLock?.request('screen'); } catch {}
 }
 function down(msg) {
-  clearInterval(timer); link = null; wake?.release?.().catch(() => {}); wake = null;
+  clearInterval(timer); link = null; nav = null; wake?.release?.().catch(() => {}); wake = null;
   buttons(); say(msg); log(msg);
 }
 function buttons() {
   $('ble').hidden = $('spp').hidden = !!link; $('off').hidden = !link;
-  $('sendText').disabled = !link; $('sendLvl').disabled = !link || link.kind === 'classic';
+  $('sendText').disabled = !link; $('sendLvl').disabled = $('navOn').disabled = $('navOff').disabled = !link || link.kind === 'classic';
   const c = link?.kind === 'classic';
-  $('dateNote').hidden = !c; $('l2Label').hidden = c; $('bright').hidden = c;
+  $('dateNote').hidden = !c; $('l2Label').hidden = c; $('bright').hidden = $('nav').hidden = c;
 }
 async function openBle(device) {
   const server = await device.gatt.connect();
@@ -322,12 +342,12 @@ function draw() {
 }
 
 /* ---------- controls ---------- */
-const KEEP = ['name', 'l1', 'l2', 'sig', 'over', 'flip', 'lvl'];
+const KEEP = ['name', 'l1', 'l2', 'sig', 'over', 'flip', 'lvl', 'batt'];
 const save = () => { try { localStorage.ntorq = JSON.stringify(Object.fromEntries(KEEP.map(i => [i, $(i).type === 'checkbox' ? $(i).checked : $(i).value]))); } catch {} };
 try { for (const [i, v] of Object.entries(JSON.parse(localStorage.ntorq || '{}'))) if (KEEP.includes(i)) $(i)[$(i).type === 'checkbox' ? 'checked' : 'value'] = v; } catch {}
 KEEP.forEach(i => $(i).addEventListener('input', () => { save(); draw(); }));
 $('ble').onclick = connectBle; $('spp').onclick = connectClassic; $('sendText').onclick = sendText;
-$('off').onclick = async () => { leaving = true; const l = link; down('Disconnected.'); await l?.close(); };
+$('off').onclick = async () => { leaving = true; if (nav) { nav = null; await send(navFrames(nav)).catch(() => {}); } const l = link; down('Disconnected.'); await l?.close(); };
 $('follow').onchange = () => {
   $('custom').hidden = $('follow').checked;
   if (!$('follow').checked) {
@@ -343,8 +363,15 @@ $('setClock').onclick = () => {
   offset = t - Date.now(); draw(); tick(); say(link ? 'Time sent. Check the scooter display.' : 'Time ready. It will be sent when you connect.');
 };
 $('sendLvl').onclick = () => send([brightnessFrame(+$('lvl').value, now())]).then(() => say('Brightness sent.'), e => say('Brightness was not sent: ' + e.message));
+$('navOn').onclick = () => {
+  nav = { turn: +$('turn').value, dist: clamp($('dist').value, 0, 65534), road: $('road').value };
+  send(navFrames(nav)).then(() => say('Arrow sent. Check the scooter display.'), e => say('Arrow was not sent: ' + e.message));
+};
+$('navOff').onclick = () => { nav = null; send(navFrames(nav)).then(() => say('Arrow cleared.'), e => say('Arrow was not cleared: ' + e.message)); };
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText(lines.join('\n')); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Select the log and copy it'; } setTimeout(() => $('copy').textContent = 'Copy log', 2000); };
-navigator.getBattery?.().then(b => { const f = () => { battery = Math.round(b.level * 100); draw(); }; f(); b.addEventListener('levelchange', f); }).catch(() => {});
+const setBatt = () => { battery = clamp($('batt').value === '' ? 100 : $('batt').value, 0, 100); draw(); };
+$('batt').addEventListener('input', setBatt); setBatt();
+navigator.getBattery?.().then(b => { $('battLabel').hidden = true; const f = () => { battery = Math.round(b.level * 100); draw(); }; f(); b.addEventListener('levelchange', f); }).catch(() => {});
 if (!navigator.bluetooth && !navigator.serial) warn('Preview only: Bluetooth is not available here. Open this page in Chrome on a Mac, Windows PC or Android phone.');
 buttons(); draw(); setInterval(draw, 1000);
 }
