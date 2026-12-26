@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ntorq dash control</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#171314);--ink:light-dark(#1b1516,#f6efef);--soft:light-dark(#6a5d5e,#b9abac);--field:light-dark(#f4f0f0,#262021);--line:light-dark(#d9d0d0,#443a3b);--red:#c2181f;--lcd:#d3dccf;--seg:#182018;--ghost:#c4cebf}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Saira Semi Condensed",system-ui,sans-serif;overflow-x:clip}
+h1,h2,p{margin:0}h1{font-size:32px;line-height:1.05}h2{font-size:24px;line-height:1.1}
+.w{max-width:760px;margin:auto;padding:0 18px}
+section{padding:26px 0;border-top:1px solid var(--line)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.row>*{flex:1 1 140px}
+label{display:block;font-weight:600;margin-top:14px}
+.hint{color:var(--soft);font-size:15px;margin-top:6px}
+input,select{width:100%;min-height:46px;margin-top:4px;padding:8px 12px;font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:8px}
+input[type=checkbox]{width:22px;min-height:22px;height:22px;flex:none;margin:0;accent-color:var(--red)}
+label.check{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:500}
+button{min-height:48px;padding:8px 18px;font:600 17px/1.2 "Saira Semi Condensed",system-ui,sans-serif;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);cursor:pointer}
+button.main{background:var(--red);border-color:var(--red);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #e8a33d;outline-offset:2px}
+[hidden]{display:none!important}
+header{background:var(--red);color:#fff;padding:22px 0 24px}
+header button{background:#fff;color:#7e0d12;border-color:#fff}
+header button.alt{background:transparent;color:#fff;border-color:#ffffff99}
+#lcd{background:var(--lcd);color:var(--seg);border-radius:14px;padding:16px 18px;margin:18px 0;box-shadow:inset 0 0 0 6px #2a0a0c}
+#lcd .top{display:flex;justify-content:space-between;font-weight:600;gap:12px}
+#digits{display:block;width:100%;height:auto;margin:10px 0 6px}
+#lines{font-weight:700;font-size:21px;line-height:1.25;text-transform:uppercase;min-height:53px;overflow-wrap:anywhere}
+#state{font-weight:600;margin:0 0 12px}
+#warn{background:#fff;color:#7e0d12;border-radius:8px;padding:10px 14px;margin-bottom:12px}
+dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0 0}dt{color:var(--soft);font-size:15px}dd{margin:0;font-size:26px;font-weight:700;line-height:1.1}
+summary{min-height:44px;font-weight:600;font-size:20px;cursor:pointer}
+#log{height:240px;overflow:auto;margin:10px 0;padding:10px;background:var(--field);border-radius:8px;font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<header><div class="w">
+  <h1>Ntorq dash control</h1>
+  <div id="lcd" aria-label="Preview of what is sent to the display">
+    <div class="top"><span id="pDate"></span><span id="pBars"></span></div>
+    <svg id="digits" viewBox="0 0 330 92" role="img" aria-label="Clock"></svg>
+    <div id="lines"></div>
+  </div>
+  <p id="state" role="status">Not connected. This is a preview of what will be sent.</p>
+  <p id="warn" hidden></p>
+  <div class="row">
+    <button id="ble">Connect</button>
+    <button id="spp" class="alt">Connect older model</button>
+    <button id="off" class="alt" hidden>Disconnect</button>
+  </div>
+  <label class="check"><input type="checkbox" id="all"> Show every Bluetooth device, if the scooter isn't listed</label>
+</div></header>
+
+<main class="w">
+<section>
+  <h2>Date and time</h2>
+  <label class="check"><input type="checkbox" id="follow" checked> Use this phone's time</label>
+  <div id="custom" hidden>
+    <div class="row">
+      <label>Date<input type="date" id="date"></label>
+      <label>Time<input type="time" id="time" step="1"></label>
+    </div>
+    <button id="setClock" class="main" style="margin-top:12px">Set this time</button>
+  </div>
+  <label class="check"><input type="checkbox" id="flip"> Swap AM and PM, if the scooter shows them reversed</label>
+  <p class="hint" id="dateNote" hidden>The older connection has no date command, so only the time is sent.</p>
+</section>
+
+<section>
+  <h2>Display text</h2>
+  <label>Rider name<input id="name" maxlength="17" autocomplete="off" placeholder="Rider"></label>
+  <label id="l1Label">Line 1<input id="l1" maxlength="17" autocomplete="off"></label>
+  <label id="l2Label">Line 2<input id="l2" maxlength="17" autocomplete="off"></label>
+  <p class="hint">Letters, numbers and spaces only, up to 17 characters. Longer lines may scroll on the scooter.</p>
+  <button id="sendText" class="main" style="margin-top:12px" disabled>Send text</button>
+</section>
+
+<section>
+  <h2>Status icons</h2>
+  <div class="row">
+    <label>Signal bars<select id="sig"><option>0</option><option>1</option><option>2</option><option>3</option><option selected>4</option></select></label>
+    <label>Missed calls<input id="missed" type="number" min="0" max="99" value="0" inputmode="numeric"></label>
+    <label>Speed alert, km/h<input id="over" type="number" min="30" max="120" value="120" inputmode="numeric"></label>
+  </div>
+  <p class="hint">120 means the speed alert is off. Phone battery is filled in automatically where the browser allows it.</p>
+</section>
+
+<section id="bright">
+  <h2>Brightness</h2>
+  <p class="hint">Known from the Race XP only. Other models may ignore it.</p>
+  <label>Level<select id="lvl"><option>2</option><option>3</option><option selected>4</option><option>5</option></select></label>
+  <button id="sendLvl" style="margin-top:12px" disabled>Send brightness</button>
+</section>
+
+<section>
+  <h2>From the scooter</h2>
+  <dl><div><dt>Speed</dt><dd id="tSpeed">–</dd></div><div><dt>Distance shown</dt><dd id="tDist">–</dd></div><div><dt>Fuel bars</dt><dd id="tFuel">–</dd></div></dl>
+</section>
+
+<section>
+  <details><summary>Connection log</summary>
+    <div id="log" tabindex="0"></div>
+    <button id="copy">Copy log</button>
+    <p class="hint">The scooter's Bluetooth address is masked in the log.</p>
+  </details>
+</section>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const SVC = '5456534d-5647-5341-5342-454e544f5251';
+const WRITE = '00005352-0000-1000-8000-00805f9b34fb';
+const NOTIFY = '00005354-0000-1000-8000-00805f9b34fb';
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const two = n => String(n).padStart(2, '0');
+const clamp = (v, a, b) => Math.min(b, Math.max(a, Math.round(Number(v)) || 0));
+const clean = s => s.normalize('NFKD').replace(/[^A-Za-z0-9 ]/g, ' ').replace(/ +/g, ' ').trim().slice(0, 17);
+
+let offset = 0;        // ms between the phone's clock and the time being sent
+let battery = 100;     // percent
+let link = null;       // {kind, send(bytes), close()}
+let timer = 0, chain = Promise.resolve(), wake = null;
+
+/* ---------- frames: every one is 20 bytes, start / id / payload / FF ---------- */
+function frame(start, id, body) {
+  const b = new Uint8Array(20);
+  b[0] = start; b[1] = id; b.set(body.slice(0, 17), 2); b[19] = 0xFF;
+  return b;
+}
+const textFrame = (id, s) => frame(0x5B, id, [...new TextEncoder().encode(clean(s))]);
+const batteryBars = p => p < 10 ? 0 : p < 20 ? 1 : p < 40 ? 2 : p < 60 ? 3 : p < 80 ? 4 : 5;
+const now = () => new Date(Date.now() + ($('follow').checked ? 0 : offset));
+const settings = () => ({
+  signal: +$('sig').value, missed: clamp($('missed').value, 0, 99),
+  over: clamp($('over').value, 30, 120), flip: $('flip').checked,
+});
+function statusFrame(d) {
+  const s = settings(), pm = (d.getHours() >= 12) !== s.flip;
+  return frame(0x5B, 0x4A, [s.signal << 4 | batteryBars(battery), s.over, 0, 2,
+    d.getHours() % 12 || 12, d.getMinutes(), d.getSeconds(), pm ? 1 : 0,
+    s.missed, 0, d.getDate(), d.getMonth() + 1, d.getFullYear() % 100]);
+}
+const brightnessFrame = (level, d) => frame(0x5A, 0xF1,
+  [level, 0, 0, 0, 0, 0, 0, d.getDate(), d.getMonth() + 1, d.getFullYear() % 100, 0, 0, 1]);
+/* Older scooters take plain text lines over classic Bluetooth instead */
+function classicStatus(d) {
+  const s = settings(), pm = (d.getHours() >= 12) !== s.flip;
+  const clock = two(d.getHours() % 12 || 12) + two(d.getMinutes()) + two(d.getSeconds()) + (pm ? '01' : '00');
+  return [`M#${[-113, -105, -97, -89, -75][s.signal]}#${battery}#${s.missed}`,
+    `N1#${clean($('name').value) || 'Rider'}#${clock}#${s.over}#`].map(x => new TextEncoder().encode(x));
+}
+
+/* ---------- log ---------- */
+const lines = []; let lastLogged = {};
+function log(msg) {
+  lines.push(new Date().toTimeString().slice(0, 8) + '  ' + msg);
+  if (lines.length > 400) lines.shift();
+  $('log').textContent = lines.join('\n'); $('log').scrollTop = 1e9;
+}
+function logBytes(dir, b, ascii) {
+  const show = Array.from(b, (x, i) => b[0] === 0x5B && b[1] === 0x42 && i > 7 && i < 14 && !ascii ? '**' : x.toString(16).padStart(2, '0').toUpperCase());
+  const key = dir + (ascii ? String.fromCharCode(b[0]) : show[0] + show[1]);
+  if (Date.now() - (lastLogged[key] || 0) < 5000) return;   // repeated frames: one every 5 s
+  lastLogged[key] = Date.now();
+  log(`${dir} ${ascii ? new TextDecoder().decode(b) : show.join(' ')}`);
+}
+const say = s => { $('state').textContent = s; };
+const warn = s => { $('warn').textContent = s || ''; $('warn').hidden = !s; };
+
+/* ---------- sending: strictly one write at a time ---------- */
+function send(list, gap = 100) {
+  const target = link;
+  const job = chain.then(async () => {
+    for (const b of list) {
+      if (!target || link !== target) return;
+      await target.send(b); logBytes('>', b, target.kind === 'classic'); await wait(gap);
+    }
+  });
+  chain = job.catch(() => {});
+  return job;
+}
+let busy = false;
+async function tick() {
+  if (!link || busy) return;
+  busy = true;
+  try { await send(link.kind === 'classic' ? classicStatus(now()) : [statusFrame(now())]); }
+  catch (e) { log('Send failed: ' + e.message); }
+  busy = false;
+}
+async function sendText() {
+  if (!link) return;
+  const enc = s => new TextEncoder().encode(s);
+  try {
+    if (link.kind === 'classic') await send([...classicStatus(now()), enc(`H#${clean($('l1').value)}##`)]);
+    else await send([textFrame(0x52, $('name').value || 'Rider'), textFrame(0x4C, $('l1').value), textFrame(0x63, $('l2').value)]);
+    say('Text sent. Check the scooter display.');
+  } catch (e) { say('Text was not sent: ' + e.message); }
+}
+
+/* ---------- receiving ---------- */
+function received(b) {
+  logBytes('<', b);
+  if (b.length >= 13 && b[0] === 0x5A && b[1] === 0x10) {
+    $('tSpeed').textContent = b[2] + ' km/h';
+    $('tDist').textContent = ((b[3] << 16 | b[4] << 8 | b[5]) / 10).toFixed(1) + ' km';
+    $('tFuel').textContent = b[6];
+  }
+}
+
+/* ---------- connection ---------- */
+async function up(l, label) {
+  link = l; buttons(); warn('');
+  say(`Connected to ${label}. Sending the time every 2 seconds.`); log('Connected: ' + l.kind);
+  clearInterval(timer); timer = setInterval(tick, 2000); await tick();
+  if (link && ($('name').value || $('l1').value || $('l2').value)) await sendText();
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+function down(msg) {
+  clearInterval(timer); link = null; wake?.release?.().catch(() => {}); wake = null;
+  buttons(); say(msg); log(msg);
+}
+function buttons() {
+  $('ble').hidden = $('spp').hidden = !!link; $('off').hidden = !link;
+  $('sendText').disabled = !link; $('sendLvl').disabled = !link || link.kind === 'classic';
+  const c = link?.kind === 'classic';
+  $('dateNote').hidden = !c; $('l2Label').hidden = c; $('bright').hidden = c;
+}
+async function openBle(device) {
+  const server = await device.gatt.connect();
+  let svc;
+  try { svc = await server.getPrimaryService(SVC); }
+  catch (e) { throw Object.assign(new Error('Service lookup: ' + e.message), { wrong: e.name === 'NotFoundError' && server.connected !== false }); }
+  const w = await svc.getCharacteristic(WRITE);
+  try {
+    const n = await svc.getCharacteristic(NOTIFY);
+    if (!n.wired) { n.wired = true; n.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; received(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); }); }
+    await n.startNotifications();
+  } catch (e) { log('No data from scooter: ' + e.message); }
+  return { kind: 'ble', device,
+    send: b => w.properties.write ? w.writeValueWithResponse(b) : w.writeValueWithoutResponse(b),
+    close: () => device.gatt.disconnect() };
+}
+let leaving = false;
+async function connectBle() {
+  if (!navigator.bluetooth) return warn('Bluetooth is not available on this page. Open it in Chrome on a Mac, Windows PC or Android phone.');
+  warn('');
+  let device;
+  try {
+    device = await navigator.bluetooth.requestDevice($('all').checked
+      ? { acceptAllDevices: true, optionalServices: [SVC] }
+      : { filters: [{ namePrefix: 'TVS' }, { namePrefix: 'NTORQ' }, { namePrefix: 'Ntorq' }, { services: [SVC] }], optionalServices: [SVC] });
+  } catch (e) { log('Picker: ' + e.message); return say('No scooter chosen.'); }
+  leaving = false; say('Connecting…'); $('ble').disabled = $('spp').disabled = true;
+  try {
+    const l = await openBle(device);
+    if (!device.wired) { device.wired = true; device.addEventListener('gattserverdisconnected', () => lost(device)); }
+    await up(l, device.name || 'the scooter');
+  } catch (e) {
+    log('Connect failed: ' + e.message); leaving = true; device.gatt.disconnect(); say('Not connected.');
+    warn(e.wrong ? 'Connected, but this scooter uses a different Bluetooth service from the one this page knows. Look up its services in chrome://bluetooth-internals and copy the list.'
+      : 'Could not connect. Disconnect the scooter from any other phone, switch the ignition off and on, then try again.');
+  }
+  $('ble').disabled = $('spp').disabled = false;
+}
+async function lost(device) {
+  if (link?.device !== device) return;
+  down('Connection dropped.');
+  if (leaving) return;
+  for (let i = 1; i <= 5 && !leaving && !link; i++) {
+    say(`Connection dropped. Reconnecting, try ${i} of 5…`); await wait(1500 * i);
+    if (leaving || link) return;
+    try { const l = await openBle(device); return await up(l, device.name || 'the scooter'); } catch (e) { log('Retry failed: ' + e.message); }
+  }
+  if (!link) say('Not connected. Tap Connect to try again.');
+}
+async function connectClassic() {
+  if (!navigator.serial) return warn('This browser has no classic Bluetooth support. Use an up-to-date Chrome.');
+  warn('');
+  let port, reader, closed = false;
+  try { port = await navigator.serial.requestPort(); } catch (e) {
+    log('Picker: ' + e.message); say('No scooter chosen.');
+    return warn('If the list was empty, pair the scooter in this device\'s Bluetooth settings first.');
+  }
+  say('Connecting…');
+  try { await port.open({ baudRate: 9600 }); } catch (e) {
+    log('Open failed: ' + e.message); say('Not connected.');
+    return warn('Could not open the connection. Disconnect the scooter from any other phone, switch the ignition off and on, then try again.');
+  }
+  const l = { kind: 'classic',
+    send: async b => { const w = port.writable.getWriter(); try { await w.write(b); } finally { w.releaseLock(); } },
+    close: async () => { closed = true; await reader?.cancel().catch(() => {}); await chain; await port.close().catch(() => {}); } };
+  (async () => {
+    try {
+      reader = port.readable.getReader();
+      for (;;) { const { value, done } = await reader.read(); if (done) break; if (value?.length) logBytes('<', value, true); }
+    } catch (e) { log('Read stopped: ' + e.message); }
+    reader?.releaseLock();
+    if (!closed && link === l) { down('Connection dropped. Tap Connect older model to try again.'); port.close().catch(() => {}); }
+  })();
+  await up(l, 'the scooter');
+}
+
+/* ---------- preview ---------- */
+const SEG = { a: 'M6 2H38L33 9H11Z', b: 'M41 5V42L34 37V12Z', c: 'M41 48V85L34 78V53Z', d: 'M6 88H38L33 81H11Z', e: 'M3 48V85L10 78V53Z', f: 'M3 5V42L10 37V12Z', g: 'M8 45L12 41H32L36 45L32 49H12Z' };
+const ON = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
+const digit = (n, x) => `<g transform="translate(${x})">${Object.entries(SEG).map(([k, p]) => `<path d="${p}" fill="${ON[n]?.includes(k) ? '#182018' : '#c4cebf'}"/>`).join('')}</g>`;
+function draw() {
+  const d = now(), h = String(d.getHours() % 12 || 12).padStart(2, ' '), m = two(d.getMinutes());
+  const dots = '<rect x="105" y="26" width="8" height="9"/><rect x="105" y="58" width="8" height="9"/>';
+  $('digits').innerHTML = digit(h[0] === ' ' ? 99 : +h[0], 0) + digit(+h[1], 52) + `<g fill="#182018">${dots}</g>` + digit(+m[0], 122) + digit(+m[1], 174)
+    + `<text x="232" y="40" font-size="34" font-weight="700" fill="#182018">${d.getHours() >= 12 ? 'PM' : 'AM'}</text><text x="232" y="86" font-size="34" font-weight="600" fill="#182018">:${two(d.getSeconds())}</text>`;
+  $('digits').setAttribute('aria-label', d.toLocaleTimeString());
+  $('pDate').textContent = d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+  $('pBars').textContent = `Signal ${$('sig').value}/4   Battery ${battery}%`;
+  const rows = [clean($('l1').value) || `Hi ${clean($('name').value) || 'Rider'}`, link?.kind === 'classic' ? '' : clean($('l2').value)];
+  $('lines').replaceChildren(...rows.map(t => Object.assign(document.createElement('div'), { textContent: t })));
+}
+
+/* ---------- controls ---------- */
+const KEEP = ['name', 'l1', 'l2', 'sig', 'over', 'flip', 'lvl'];
+const save = () => { try { localStorage.ntorq = JSON.stringify(Object.fromEntries(KEEP.map(i => [i, $(i).type === 'checkbox' ? $(i).checked : $(i).value]))); } catch {} };
+try { for (const [i, v] of Object.entries(JSON.parse(localStorage.ntorq || '{}'))) if (KEEP.includes(i)) $(i)[$(i).type === 'checkbox' ? 'checked' : 'value'] = v; } catch {}
+KEEP.forEach(i => $(i).addEventListener('input', () => { save(); draw(); }));
+$('ble').onclick = connectBle; $('spp').onclick = connectClassic; $('sendText').onclick = sendText;
+$('off').onclick = async () => { leaving = true; const l = link; down('Disconnected.'); await l?.close(); };
+$('follow').onchange = () => {
+  $('custom').hidden = $('follow').checked;
+  if (!$('follow').checked) {
+    offset = 0; const d = new Date();
+    $('date').value = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+    $('time').value = `${two(d.getHours())}:${two(d.getMinutes())}:00`;
+  }
+  draw(); tick();
+};
+$('setClock').onclick = () => {
+  const t = new Date(`${$('date').value}T${$('time').value}`).getTime();
+  if (Number.isNaN(t)) return say('Pick both a date and a time.');
+  offset = t - Date.now(); draw(); tick(); say(link ? 'Time sent. Check the scooter display.' : 'Time ready. It will be sent when you connect.');
+};
+$('sendLvl').onclick = () => send([brightnessFrame(+$('lvl').value, now())]).then(() => say('Brightness sent.'), e => say('Brightness was not sent: ' + e.message));
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText(lines.join('\n')); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Select the log and copy it'; } setTimeout(() => $('copy').textContent = 'Copy log', 2000); };
+navigator.getBattery?.().then(b => { const f = () => { battery = Math.round(b.level * 100); draw(); }; f(); b.addEventListener('levelchange', f); }).catch(() => {});
+if (!navigator.bluetooth && !navigator.serial) warn('Preview only: Bluetooth is not available here. Open this page in Chrome on a Mac, Windows PC or Android phone.');
+buttons(); draw(); setInterval(draw, 1000);
+}
+</script>
+</body>
+</html>
